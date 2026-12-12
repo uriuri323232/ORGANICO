@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- keyboard body -->
+    <path android:fillColor="#F5B700" android:pathData="M22,34 h64 v4 h-64 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M24,38 h60 v32 h-60 z" />
+    <!-- white key separators -->
+    <path android:fillColor="#B0B7C3" android:pathData="M32.2,38 h0.8 v32 h-0.8 z" />
+    <path android:fillColor="#B0B7C3" android:pathData="M40.8,38 h0.8 v32 h-0.8 z" />
+    <path android:fillColor="#B0B7C3" android:pathData="M49.3,38 h0.8 v32 h-0.8 z" />
+    <path android:fillColor="#B0B7C3" android:pathData="M57.9,38 h0.8 v32 h-0.8 z" />
+    <path android:fillColor="#B0B7C3" android:pathData="M66.5,38 h0.8 v32 h-0.8 z" />
+    <path android:fillColor="#B0B7C3" android:pathData="M75,38 h0.8 v32 h-0.8 z" />
+    <!-- black keys -->
+    <path android:fillColor="#1E2A44" android:pathData="M30.1,38 h5 v20 h-5 z" />
+    <path android:fillColor="#1E2A44" android:pathData="M38.7,38 h5 v20 h-5 z" />
+    <path android:fillColor="#1E2A44" android:pathData="M55.8,38 h5 v20 h-5 z" />
+    <path android:fillColor="#1E2A44" android:pathData="M64.4,38 h5 v20 h-5 z" />
+    <path android:fillColor="#1E2A44" android:pathData="M72.9,38 h5 v20 h-5 z" />
+    <!-- gold base -->
+    <path android:fillColor="#F5B700" android:pathData="M22,70 h64 v4 h-64 z" />
+</vector>
