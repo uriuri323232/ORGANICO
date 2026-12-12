@@ -241,3 +241,8 @@ val exerciseFingers: Map<Int, List<Int>> = mapOf(
     8 to listOf(1, 5, 1, 5, 3, 5, 1),
     9 to listOf(1, 2, 3, 1, 1, 2, 3, 1, 3, 4, 5)
 )
+
+/** אקורדים לאתגר האקראי. */
+val challengePool: List<Chord> = quickChords + listOf(
+    Chord(2, qMaj), Chord(9, qMaj), Chord(4, qMaj), Chord(0, qMin), Chord(7, qMin), Chord(10, qMaj)
+)
