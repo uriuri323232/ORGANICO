@@ -27,23 +27,38 @@ class ToneEngine {
 
     private val sampleRate = 44100
     private val tableSize = 2048
-    private val table = FloatArray(tableSize + 1)
+    @Volatile private var table = FloatArray(tableSize + 1)
     private val voices = ConcurrentHashMap<Int, Voice>()
     private val lock = ReentrantLock()
     private val cond = lock.newCondition()
     @Volatile private var running = true
 
-    init {
-        val h = doubleArrayOf(1.0, 0.55, 0.4, 0.28, 0.16, 0.1)
+    private val timbres = listOf(
+        doubleArrayOf(1.0, 0.55, 0.4, 0.28, 0.16, 0.1),      // אורגן
+        doubleArrayOf(1.0, 0.2, 0.05),                        // רך
+        doubleArrayOf(1.0, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1) // בהיר
+    )
+
+    private fun buildTable(h: DoubleArray): FloatArray {
+        val tb = FloatArray(tableSize + 1)
         var peak = 0.0
         for (i in 0 until tableSize) {
             var s = 0.0
             for (k in h.indices) s += h[k] * sin(2.0 * PI * (k + 1) * i / tableSize)
-            table[i] = s.toFloat()
+            tb[i] = s.toFloat()
             peak = max(peak, abs(s))
         }
-        for (i in 0 until tableSize) table[i] = (table[i] / peak).toFloat()
-        table[tableSize] = table[0]
+        for (i in 0 until tableSize) tb[i] = (tb[i] / peak).toFloat()
+        tb[tableSize] = tb[0]
+        return tb
+    }
+
+    fun setTimbre(i: Int) {
+        table = buildTable(timbres[i.coerceIn(0, timbres.size - 1)])
+    }
+
+    init {
+        table = buildTable(timbres[0])
         Thread { loop() }.apply { isDaemon = true; start() }
     }
 
@@ -94,6 +109,7 @@ class ToneEngine {
                 idle = 0
             }
             java.util.Arrays.fill(mix, 0f)
+            val tb = table
             for ((midi, v) in voices) {
                 var env = v.env
                 var ph = v.phase
@@ -107,7 +123,7 @@ class ToneEngine {
                     }
                     val idx = ph.toInt()
                     val fr = (ph - idx).toFloat()
-                    val s = table[idx] + (table[idx + 1] - table[idx]) * fr
+                    val s = tb[idx] + (tb[idx + 1] - tb[idx]) * fr
                     mix[i] += s * env * 0.3f
                     ph += v.inc
                     if (ph >= tableSize) ph -= tableSize

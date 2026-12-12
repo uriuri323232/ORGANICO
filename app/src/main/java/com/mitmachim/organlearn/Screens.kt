@@ -85,6 +85,34 @@ class Progress(ctx: Context) {
     var done by mutableStateOf(sp.getStringSet("done", emptySet())!!.toSet())
         private set
 
+    var timbre by mutableStateOf(sp.getInt("timbre", 0))
+        private set
+
+    fun setTimbreIdx(i: Int) {
+        timbre = i
+        sp.edit().putInt("timbre", i).apply()
+    }
+
+    private var streak = sp.getInt("streak", 0)
+
+    /** ימים רצופים של תרגול (מתאפס אם הוחמץ יום). */
+    var liveStreak by mutableStateOf(
+        run {
+            val t = java.time.LocalDate.now().toEpochDay()
+            if (sp.getLong("last", -1L) >= t - 1) sp.getInt("streak", 0) else 0
+        }
+    )
+        private set
+
+    fun touchToday() {
+        val t = java.time.LocalDate.now().toEpochDay()
+        val last = sp.getLong("last", -1L)
+        if (last == t) return
+        streak = if (last == t - 1) streak + 1 else 1
+        liveStreak = streak
+        sp.edit().putLong("last", t).putInt("streak", streak).apply()
+    }
+
     var textScale by mutableStateOf(sp.getFloat("scale", 1f))
         private set
 
@@ -119,6 +147,7 @@ fun OrganApp(engine: ToneEngine) {
             LocalLayoutDirection provides LayoutDirection.Rtl,
             LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * progress.textScale)
         ) {
+            LaunchedEffect(Unit) { engine.setTimbre(progress.timbre) }
             var tab by rememberSaveable { mutableStateOf(0) }
             val tabs = listOf("🏠" to "התחל", "📖" to "למד", "🎶" to "אקורדים", "🎯" to "תרגול")
             var jumpEx by remember { mutableIntStateOf(-1) }
@@ -168,7 +197,7 @@ fun OrganApp(engine: ToneEngine) {
                         }
                         Box(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.background)) {
                             when (tab) {
-                                0 -> HomeScreen(progress) { t, ex, ch -> tab = t; jumpEx = ex; jumpChord = ch }
+                                0 -> HomeScreen(progress, engine) { t, ex, ch -> tab = t; jumpEx = ex; jumpChord = ch }
                                 1 -> LearnScreen(progress)
                                 2 -> ChordsScreen(engine, progress, jumpChord) { jumpChord = -1 }
                                 else -> PracticeScreen(engine, progress, jumpEx) { jumpEx = -1 }
@@ -606,6 +635,7 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
             Keyboard(
                 mod, baseMidi, if (target != null) setOf(target) else emptySet(), showNames, engine,
                 onDown = { midi ->
+                    progress.touchToday()
                     if (!done && ex.seq.isNotEmpty()) {
                         if (midi == baseMidi + ex.seq[step]) {
                             if (step + 1 >= ex.seq.size) {
@@ -635,6 +665,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
     var chIdx by rememberSaveable { mutableStateOf(0) }
     var score by rememberSaveable { mutableStateOf(0) }
     var hint by rememberSaveable { mutableStateOf(false) }
+    var leftHand by rememberSaveable { mutableStateOf(false) }
     var showNames by rememberSaveable { mutableStateOf(true) }
     var needRelease by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(setOf<Int>()) }
@@ -799,19 +830,27 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     Text("רמז", fontSize = 14.sp)
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = leftHand, onCheckedChange = { leftHand = it })
+                Text("אצבועים ליד שמאל", fontSize = 14.sp)
+            }
             MetronomeBar(engine)
         },
         keyboard = { mod ->
             Keyboard(
                 mod, start, shownTargets, showNames, engine,
-                onDown = { midi -> held = held + midi; evaluate() },
+                onDown = { midi -> progress.touchToday(); held = held + midi; evaluate() },
                 onUp = { midi ->
                     held = held - midi
                     if (held.isEmpty()) needRelease = false
                 },
                 fingers = if (shownTargets.isEmpty()) emptyMap() else {
                     val order = shownTargets.sorted()
-                    val f = if (order.size >= 4) listOf(1, 2, 3, 5) else listOf(1, 3, 5)
+                    val f = if (leftHand) {
+                        if (order.size >= 4) listOf(5, 3, 2, 1) else listOf(5, 3, 1)
+                    } else {
+                        if (order.size >= 4) listOf(1, 2, 3, 5) else listOf(1, 3, 5)
+                    }
                     order.zip(f).toMap()
                 }
             )
@@ -822,7 +861,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
 private class Step(val title: String, val desc: String, val tab: Int, val ex: Int, val ch: Int, val keys: List<String>)
 
 @Composable
-fun HomeScreen(progress: Progress, go: (Int, Int, Int) -> Unit) {
+fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Unit) {
     val steps = listOf(
         Step("הכר את הכלי", "קרא על הקלידים והכפתורים (2 דקות)", 1, -1, -1, listOf("read")),
         Step("מצא את דו", "הצליל הראשון והחשוב ביותר", 3, 1, -1, listOf("ex1")),
@@ -831,6 +870,15 @@ fun HomeScreen(progress: Progress, go: (Int, Int, Int) -> Unit) {
         Step("אקורדים F ו-G", "שני האקורדים הבאים", 2, -1, 1, listOf("ch_F", "ch_G")),
         Step("רצף ראשון: C F G C", "מחברים אקורדים לליווי אמיתי", 2, -1, 100, listOf("prog0"))
     )
+    var previewKey by remember { mutableStateOf(0) }
+    LaunchedEffect(previewKey) {
+        if (previewKey > 0) {
+            val ns = listOf(60, 64, 67)
+            ns.forEach { engine.noteOn(it) }
+            delay(700)
+            ns.forEach { engine.noteOff(it) }
+        }
+    }
     val doneCount = steps.count { st -> st.keys.all { it in progress.done } }
     val next = steps.firstOrNull { st -> !st.keys.all { it in progress.done } }
     fun open(st: Step) {
@@ -847,6 +895,9 @@ fun HomeScreen(progress: Progress, go: (Int, Int, Int) -> Unit) {
                 Text("שש משימות קצרות, 10 דקות ביום. הושלמו $doneCount מתוך ${steps.size}", fontSize = 15.sp, color = Color.White)
                 Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0x33FFFFFF))) {
                     if (doneCount > 0) Box(Modifier.fillMaxWidth(doneCount.toFloat() / steps.size).fillMaxHeight().background(Gold))
+                }
+                if (progress.liveStreak > 0) {
+                    Text("🔥 ${progress.liveStreak} ימים ברצף של תרגול", fontSize = 15.sp, color = Gold, fontWeight = FontWeight.Bold)
                 }
                 if (next != null) {
                     Button(
@@ -879,6 +930,16 @@ fun HomeScreen(progress: Progress, go: (Int, Int, Int) -> Unit) {
         }
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("סוג הצליל", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("אורגן", "רך", "בהיר").forEachIndexed { i, n ->
+                        FilterChip(
+                            selected = progress.timbre == i,
+                            onClick = { progress.setTimbreIdx(i); engine.setTimbre(i); previewKey++ },
+                            label = { Text(n) }
+                        )
+                    }
+                }
                 Text("גודל כתב", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("קטן" to 0.85f, "רגיל" to 1f, "גדול" to 1.2f, "ענק" to 1.4f).forEach { (n, v) ->
@@ -895,7 +956,7 @@ fun HomeScreen(progress: Progress, go: (Int, Int, Int) -> Unit) {
 fun AboutCard() {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3CD))) {
         Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("לימוד אורגנית · גרסה 1.3", fontWeight = FontWeight.Bold, color = Navy)
+            Text("לימוד אורגנית · גרסה 1.4", fontWeight = FontWeight.Bold, color = Navy)
             Text("פועלת אופליין, בלי אינטרנט ובלי הרשאות.", fontSize = 14.sp, textAlign = TextAlign.Center)
             Text("נוצר על ידי: יהודי לא פשוט@ מתמחים טופ", fontSize = 15.sp, textAlign = TextAlign.Center)
         }
