@@ -2,7 +2,9 @@
 
 package com.mitmachim.organlearn
 
+import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -52,6 +54,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +77,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -97,6 +102,14 @@ class Progress(ctx: Context) {
     private val sp = ctx.getSharedPreferences("progress", Context.MODE_PRIVATE)
     var done by mutableStateOf(sp.getStringSet("done", emptySet())!!.toSet())
         private set
+
+    var keyW by mutableStateOf(sp.getInt("keyw", 46))
+        private set
+
+    fun changeKeyW(v: Int) {
+        keyW = v
+        sp.edit().putInt("keyw", v).apply()
+    }
 
     var octaves by mutableStateOf(sp.getInt("oct", 0))
         private set
@@ -432,13 +445,69 @@ fun MetronomeBar(engine: ToneEngine) {
 }
 
 @Composable
-fun KeyboardSizeRow(progress: Progress) {
+fun KeyboardSizeRow(progress: Progress, engine: ToneEngine) {
+    var full by remember { mutableStateOf(false) }
+    if (full) PlayModeDialog(engine, progress) { full = false }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("מקלדת", fontSize = 13.sp, color = Color.Gray)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("רגילה" to 0, "2 אוקטבות" to 2, "3 אוקטבות" to 3, "4 אוקטבות" to 4).forEach { (n, v) ->
+            listOf("רגילה" to 0, "2 אוקטבות" to 2, "3 אוקטבות" to 3, "4 אוקטבות" to 4, "5 אוקטבות" to 5, "6 אוקטבות" to 6).forEach { (n, v) ->
                 FilterChip(selected = progress.octaves == v, onClick = { progress.changeOctaves(v) }, label = { Lbl(n) })
             }
+        }
+        if (progress.octaves > 0) {
+            Text("רוחב קלידים", fontSize = 13.sp, color = Color.Gray)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("צר" to 34, "רגיל" to 46, "רחב" to 60, "רחב מאוד" to 76).forEach { (n, v) ->
+                    FilterChip(selected = progress.keyW == v, onClick = { progress.changeKeyW(v) }, label = { Lbl(n) })
+                }
+            }
+        }
+        Button(onClick = { full = true }) { Lbl("🎹 מסך נגינה מלא (לרוחב)") }
+    }
+}
+
+/** מסך נגינה חופשית: מקלדת גדולה על כל המסך, בלנדסקייפ. */
+@Composable
+fun PlayModeDialog(engine: ToneEngine, progress: Progress, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    DisposableEffect(Unit) {
+        val act = ctx as? Activity
+        val old = act?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { act?.requestedOrientation = old }
+    }
+    var base by remember { mutableStateOf(60) }
+    var oct by remember { mutableStateOf(4) }
+    var names by remember { mutableStateOf(true) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFFF6F7FB)).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = onClose) { Lbl("✕ סגור") }
+                Button(onClick = { if (base > 48) base -= 12 }, enabled = base > 48) { Lbl("אוקטבה ↓") }
+                Button(onClick = { if (base < 72) base += 12 }, enabled = base < 72) { Lbl("אוקטבה ↑") }
+                listOf(2, 3, 4, 5, 6).forEach { v ->
+                    FilterChip(selected = oct == v, onClick = { oct = v }, label = { Lbl("$v אוק'") })
+                }
+                listOf("צר" to 34, "רגיל" to 46, "רחב" to 60, "רחב מאוד" to 76).forEach { (n, v) ->
+                    FilterChip(selected = progress.keyW == v, onClick = { progress.changeKeyW(v) }, label = { Lbl(n) })
+                }
+                FilterChip(selected = names, onClick = { names = !names }, label = { Lbl("שמות") })
+            }
+            Keyboard(
+                Modifier.weight(1f).fillMaxWidth(), base, emptySet(), names, engine,
+                onDown = { progress.touchToday() },
+                onUp = { },
+                octaves = oct,
+                keyWidthDp = progress.keyW
+            )
         }
     }
 }
@@ -469,7 +538,8 @@ fun Keyboard(
     fingers: Map<Int, Int> = emptyMap(),
     wrong: Int? = null,
     minWhites: Int = 9,
-    octaves: Int = 0
+    octaves: Int = 0,
+    keyWidthDp: Int = 34
 ) {
     val pressed = remember { mutableStateMapOf<Int, Boolean>() }
     val downNow by rememberUpdatedState(onDown)
@@ -483,7 +553,7 @@ fun Keyboard(
                 .padding(2.dp)
         ) {
             val wideMode = octaves > 0
-            val count = if (wideMode) maxOf(minWhites, octaves * 7 + 1).coerceAtMost(36)
+            val count = if (wideMode) maxOf(minWhites, octaves * 7 + 1).coerceAtMost(50)
             else (maxWidth / 40.dp).toInt().coerceIn(minWhites, 15)
             val whites = ArrayList<Int>()
             var m = if (wideMode) startMidi - 12 else startMidi
@@ -492,7 +562,7 @@ fun Keyboard(
                 m += if (m % 12 == 4 || m % 12 == 11) 1 else 2
             }
             val fitW: Dp = maxWidth / count
-            val whiteW: Dp = if (wideMode && fitW < 34.dp) 34.dp else fitW
+            val whiteW: Dp = if (wideMode && fitW < keyWidthDp.dp) keyWidthDp.dp else fitW
             val totalW: Dp = if (wideMode) whiteW * count else maxWidth
             val scroll = rememberScrollState()
             val density = LocalDensity.current
@@ -775,7 +845,7 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                 ) { Lbl("🔊 שמע") }
                 Button(onClick = { step = 0; done = false }, enabled = ex.seq.isNotEmpty()) { Lbl("מההתחלה") }
             }
-            KeyboardSizeRow(progress)
+            KeyboardSizeRow(progress, engine)
             MetronomeBar(engine)
         },
         keyboard = { mod ->
@@ -796,7 +866,8 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                 fingers = if (target != null && finger != null) mapOf(target to finger) else emptyMap(),
                 wrong = wrong,
                 minWhites = pMin,
-                octaves = progress.octaves
+                octaves = progress.octaves,
+                keyWidthDp = progress.keyW
             )
         }
     )
@@ -1020,7 +1091,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                 Switch(checked = leftHand, onCheckedChange = { leftHand = it })
                 Text("אצבועים ליד שמאל", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
             }
-            KeyboardSizeRow(progress)
+            KeyboardSizeRow(progress, engine)
             MetronomeBar(engine)
         },
         keyboard = { mod ->
@@ -1037,7 +1108,8 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     order.zip(f).toMap()
                 },
                 minWhites = minW,
-                octaves = progress.octaves
+                octaves = progress.octaves,
+                keyWidthDp = progress.keyW
             )
         }
     )
@@ -1222,7 +1294,7 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
                             FilterChip(selected = progress.textScale == v, onClick = { progress.setScale(v) }, label = { Lbl(n) })
                         }
                     }
-                    KeyboardSizeRow(progress)
+                    KeyboardSizeRow(progress, engine)
                 }
             }
         }
@@ -1238,7 +1310,7 @@ fun AboutCard() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("🎹 לימוד אורגנית · גרסה 1.7", fontSize = 15.sp, color = Color.White)
+            Text("🎹 לימוד אורגנית · גרסה 1.8", fontSize = 15.sp, color = Color.White)
             Text("נוצר על ידי", fontSize = 13.sp, color = Color.White)
             Text(CREDIT, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Gold, textAlign = TextAlign.Center)
             Text("פועלת אופליין, בלי אינטרנט ובלי הרשאות.", fontSize = 13.sp, color = Color.White, textAlign = TextAlign.Center)
