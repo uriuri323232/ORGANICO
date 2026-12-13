@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.mitmachim.organlearn
 
 import android.content.Context
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,7 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -76,6 +81,14 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val CREDIT = "יהודי לא פשוט@ מתמחים טופ"
+
+/** טקסט שורה אחת בלי שבירה אנכית (לכפתורים ולצ'יפים). */
+@Composable
+fun Lbl(text: String) {
+    Text(text, maxLines = 1, softWrap = false)
+}
+
 private val Navy = Color(0xFF1E2A44)
 private val Gold = Color(0xFFF5B700)
 
@@ -84,6 +97,22 @@ class Progress(ctx: Context) {
     private val sp = ctx.getSharedPreferences("progress", Context.MODE_PRIVATE)
     var done by mutableStateOf(sp.getStringSet("done", emptySet())!!.toSet())
         private set
+
+    var octaves by mutableStateOf(sp.getInt("oct", 0))
+        private set
+
+    fun changeOctaves(v: Int) {
+        octaves = v
+        sp.edit().putInt("oct", v).apply()
+    }
+
+    var seenGuide by mutableStateOf(sp.getBoolean("seen", false))
+        private set
+
+    fun markSeen() {
+        seenGuide = true
+        sp.edit().putBoolean("seen", true).apply()
+    }
 
     var level by mutableStateOf(sp.getInt("level", 0))
         private set
@@ -160,6 +189,28 @@ fun OrganApp(engine: ToneEngine) {
             val tabs = listOf("🏠" to "התחל", "📖" to "למד", "🎶" to "אקורדים", "🎯" to "תרגול")
             var jumpEx by remember { mutableIntStateOf(-1) }
             var jumpChord by remember { mutableIntStateOf(-1) }
+            var showWelcome by remember { mutableStateOf(!progress.seenGuide) }
+            if (showWelcome) {
+                AlertDialog(
+                    onDismissRequest = { },
+                    title = { Text("ברוכים הבאים 🎹", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("1. בחר רמה במסך 'התחל'.", fontSize = 15.sp)
+                            Text("2. לחץ על '▶ המשך' ותתקדם משימה אחרי משימה.", fontSize = 15.sp)
+                            Text("3. קליד צהוב = הצליל הבא. המספר על הקליד = האצבע.", fontSize = 15.sp)
+                            Text("4. סובב לרוחב לקבלת מקלדת גדולה.", fontSize = 15.sp)
+                            Text("נוצר על ידי: $CREDIT", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { progress.markSeen(); showWelcome = false }) { Lbl("יאללה, מתחילים") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { progress.markSeen(); showWelcome = false; tab = 1 }) { Lbl("פתח מדריך") }
+                    }
+                )
+            }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // מסך נמוך (מצב רוחב / טלפון קטן): בלי כותרת עליונה, ותפריט צדדי במקום תחתון
                 val landscape = maxWidth > maxHeight
@@ -167,7 +218,12 @@ fun OrganApp(engine: ToneEngine) {
                     topBar = {
                         if (!landscape) {
                             CenterAlignedTopAppBar(
-                                title = { Text("לימוד אורגנית", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
+                                title = {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("לימוד אורגנית", fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1)
+                                        Text("מאת: $CREDIT", fontSize = 11.sp, color = Gold, maxLines = 1)
+                                    }
+                                },
                                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                                     containerColor = Navy,
                                     titleContentColor = Color.White
@@ -183,7 +239,7 @@ fun OrganApp(engine: ToneEngine) {
                                         selected = tab == i,
                                         onClick = { tab = i },
                                         icon = { Text(icon, fontSize = 20.sp) },
-                                        label = { Text(label, fontSize = 12.sp, maxLines = 1) }
+                                        label = { Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false) }
                                     )
                                 }
                             }
@@ -198,7 +254,7 @@ fun OrganApp(engine: ToneEngine) {
                                         selected = tab == i,
                                         onClick = { tab = i },
                                         icon = { Text(icon, fontSize = 20.sp) },
-                                        label = { Text(label, fontSize = 11.sp, maxLines = 1) }
+                                        label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) }
                                     )
                                 }
                             }
@@ -224,22 +280,22 @@ fun LearnScreen(progress: Progress) {
     var sec by rememberSaveable { mutableStateOf(0) }
     val lv = progress.level
     val lists = buildList {
-        add(structureTopics); add(playingTopics); add(chordTopics)
+        add(guideTopics); add(structureTopics); add(playingTopics); add(chordTopics)
         if (lv >= 1) add(theoryTopics)
         if (lv >= 2) add(advancedTopics)
         if (lv >= 3) add(expertTopics)
     }
     val names = buildList {
-        add("מבנה הכלי"); add("טכניקת נגינה"); add("תיאוריית אקורדים")
+        add("מדריך"); add("מבנה הכלי"); add("טכניקת נגינה"); add("תיאוריית אקורדים")
         if (lv >= 1) add("תיאוריה")
         if (lv >= 2) add("מתקדם")
         if (lv >= 3) add("מומחה")
     }
     val secNow = sec.coerceAtMost(names.size - 1)
     LaunchedEffect(secNow) {
-        if (secNow == 3) progress.mark("theory")
-        if (secNow == 4) progress.mark("adv")
-        if (secNow == 5) progress.mark("exp")
+        if (names[secNow] == "תיאוריה") progress.mark("theory")
+        if (names[secNow] == "מתקדם") progress.mark("adv")
+        if (names[secNow] == "מומחה") progress.mark("exp")
     }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -247,10 +303,10 @@ fun LearnScreen(progress: Progress) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             names.forEachIndexed { i, n ->
-                FilterChip(selected = secNow == i, onClick = { sec = i }, label = { Text(n) })
+                FilterChip(selected = secNow == i, onClick = { sec = i }, label = { Lbl(n) })
             }
         }
-        InfoList(lists[secNow], showDiagram = secNow == 0)
+        InfoList(lists[secNow], showDiagram = names[secNow] == "מבנה הכלי")
     }
 }
 
@@ -360,19 +416,30 @@ fun MetronomeBar(engine: ToneEngine) {
             }
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Switch(checked = on, onCheckedChange = { on = it })
-        Text("מטרונום", fontSize = 14.sp)
-        Spacer(Modifier.weight(1f))
+        Text("מטרונום", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
         OutlinedButton(
             onClick = { if (bpm > 40) bpm -= 5 },
             contentPadding = PaddingValues(horizontal = 12.dp)
         ) { Text("−", fontSize = 18.sp) }
-        Text("$bpm", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("$bpm", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
         OutlinedButton(
             onClick = { if (bpm < 160) bpm += 5 },
             contentPadding = PaddingValues(horizontal = 12.dp)
         ) { Text("+", fontSize = 18.sp) }
+    }
+}
+
+@Composable
+fun KeyboardSizeRow(progress: Progress) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("מקלדת", fontSize = 13.sp, color = Color.Gray)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("רגילה" to 0, "2 אוקטבות" to 2, "3 אוקטבות" to 3, "4 אוקטבות" to 4).forEach { (n, v) ->
+                FilterChip(selected = progress.octaves == v, onClick = { progress.changeOctaves(v) }, label = { Lbl(n) })
+            }
+        }
     }
 }
 
@@ -401,7 +468,8 @@ fun Keyboard(
     onUp: (Int) -> Unit,
     fingers: Map<Int, Int> = emptyMap(),
     wrong: Int? = null,
-    minWhites: Int = 9
+    minWhites: Int = 9,
+    octaves: Int = 0
 ) {
     val pressed = remember { mutableStateMapOf<Int, Boolean>() }
     val downNow by rememberUpdatedState(onDown)
@@ -414,14 +482,33 @@ fun Keyboard(
                 .background(Color(0xFF222222))
                 .padding(2.dp)
         ) {
-            val count = (maxWidth / 40.dp).toInt().coerceIn(minWhites, 15)
+            val wideMode = octaves > 0
+            val count = if (wideMode) maxOf(minWhites, octaves * 7 + 1).coerceAtMost(36)
+            else (maxWidth / 40.dp).toInt().coerceIn(minWhites, 15)
             val whites = ArrayList<Int>()
-            var m = startMidi
+            var m = if (wideMode) startMidi - 12 else startMidi
             repeat(count) {
                 whites.add(m)
                 m += if (m % 12 == 4 || m % 12 == 11) 1 else 2
             }
-            val whiteW: Dp = maxWidth / count
+            val fitW: Dp = maxWidth / count
+            val whiteW: Dp = if (wideMode && fitW < 34.dp) 34.dp else fitW
+            val totalW: Dp = if (wideMode) whiteW * count else maxWidth
+            val scroll = rememberScrollState()
+            val density = LocalDensity.current
+            LaunchedEffect(targets, startMidi, wideMode, count) {
+                if (wideMode) {
+                    val lowT = targets.minOrNull() ?: startMidi
+                    val idx = whites.indexOfFirst { it >= lowT }.coerceAtLeast(0)
+                    val keyPx = with(density) { (whiteW * idx).toPx() }
+                    val keyW = with(density) { whiteW.toPx() }
+                    val viewPx = with(density) { maxWidth.toPx() }
+                    if (keyPx < scroll.value || keyPx + keyW > scroll.value + viewPx) {
+                        val target = with(density) { (whiteW * (idx - 1).coerceAtLeast(0)).toPx() }.toInt()
+                        scroll.animateScrollTo(target)
+                    }
+                }
+            }
             val blackW: Dp = whiteW * 0.62f
             val blackH: Dp = maxHeight * 0.6f
             val wide = whiteW >= 34.dp
@@ -441,6 +528,8 @@ fun Keyboard(
                 })
             }
 
+            Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
+            Box(Modifier.width(totalW).fillMaxHeight()) {
             Row(Modifier.fillMaxSize()) {
                 whites.forEach { midi ->
                     val isT = midi in targets
@@ -517,6 +606,8 @@ fun Keyboard(
                         }
                     }
                 }
+            }
+            }
             }
         }
     }
@@ -618,7 +709,7 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                                 exIdx = visible.first { it.value.cat == cname }.index
                                 step = 0; done = false
                             },
-                            label = { Text(cname) }
+                            label = { Lbl(cname) }
                         )
                     }
                 }
@@ -632,7 +723,7 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                     FilterChip(
                         selected = i == exIdx,
                         onClick = { exIdx = i; step = 0; done = false },
-                        label = { Text(if (ok) "✓ ${e.title}" else e.title) }
+                        label = { Lbl(if (ok) "✓ ${e.title}" else e.title) }
                     )
                 }
             }
@@ -662,17 +753,16 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                 OutlinedButton(
                     onClick = { if (baseMidi > 48) { baseMidi -= 12; step = 0; done = false } },
                     enabled = baseMidi > 48, contentPadding = PaddingValues(horizontal = 10.dp)
-                ) { Text("אוקטבה ↓") }
+                ) { Lbl("אוקטבה ↓") }
                 Text("אוקטבה ${baseMidi / 12 - 1}", fontSize = 14.sp)
                 OutlinedButton(
                     onClick = { if (baseMidi < 72) { baseMidi += 12; step = 0; done = false } },
                     enabled = baseMidi < 72, contentPadding = PaddingValues(horizontal = 10.dp)
-                ) { Text("אוקטבה ↑") }
+                ) { Lbl("אוקטבה ↑") }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Switch(checked = showNames, onCheckedChange = { showNames = it })
-                Text("שמות", fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
+                Text("שמות", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
                 OutlinedButton(
                     onClick = {
                         scope.launch {
@@ -682,9 +772,10 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                         }
                     },
                     enabled = ex.seq.isNotEmpty(), contentPadding = PaddingValues(horizontal = 10.dp)
-                ) { Text("🔊 שמע") }
-                Button(onClick = { step = 0; done = false }, enabled = ex.seq.isNotEmpty()) { Text("מההתחלה") }
+                ) { Lbl("🔊 שמע") }
+                Button(onClick = { step = 0; done = false }, enabled = ex.seq.isNotEmpty()) { Lbl("מההתחלה") }
             }
+            KeyboardSizeRow(progress)
             MetronomeBar(engine)
         },
         keyboard = { mod ->
@@ -704,7 +795,8 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                 onUp = { },
                 fingers = if (target != null && finger != null) mapOf(target to finger) else emptyMap(),
                 wrong = wrong,
-                minWhites = pMin
+                minWhites = pMin,
+                octaves = progress.octaves
             )
         }
     )
@@ -808,10 +900,10 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
 
     TrainerLayout(
         header = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = mode == 0, onClick = { mode = 0; needRelease = false }, label = { Text("ספרייה") })
-                FilterChip(selected = mode == 1, onClick = { mode = 1; needRelease = false }, label = { Text("רצפים") })
-                FilterChip(selected = mode == 2, onClick = { mode = 2; needRelease = false }, label = { Text("🎲 אתגר") })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = mode == 0, onClick = { mode = 0; needRelease = false }, label = { Lbl("ספרייה") })
+                FilterChip(selected = mode == 1, onClick = { mode = 1; needRelease = false }, label = { Lbl("רצפים") })
+                FilterChip(selected = mode == 2, onClick = { mode = 2; needRelease = false }, label = { Lbl("🎲 אתגר") })
             }
             if (mode == 0) {
                 Text("נפוצים", fontSize = 13.sp, color = Color.Gray)
@@ -823,7 +915,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                         FilterChip(
                             selected = root == c.root && qualities[qIdx] == c.q,
                             onClick = { root = c.root; qIdx = qualities.indexOf(c.q) },
-                            label = { Text(c.name) }
+                            label = { Lbl(c.name) }
                         )
                     }
                 }
@@ -836,7 +928,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                         FilterChip(
                             selected = root == r,
                             onClick = { root = r },
-                            label = { Text(rootEn[r]) }
+                            label = { Lbl(rootEn[r]) }
                         )
                     }
                 }
@@ -846,7 +938,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     qualList.forEachIndexed { i, q ->
-                        FilterChip(selected = qIdx == i, onClick = { qIdx = i; inv = 0 }, label = { Text(q.he) })
+                        FilterChip(selected = qIdx == i, onClick = { qIdx = i; inv = 0 }, label = { Lbl(q.he) })
                     }
                 }
                 if (level >= 1) {
@@ -857,7 +949,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     ) {
                         val invNames = listOf("בסיס", "היפוך 1", "היפוך 2", "היפוך 3")
                         for (i in 0 until qualities[qIdx].iv.size.coerceAtMost(4)) {
-                            FilterChip(selected = inv == i, onClick = { inv = i }, label = { Text(invNames[i]) })
+                            FilterChip(selected = inv == i, onClick = { inv = i }, label = { Lbl(invNames[i]) })
                         }
                     }
                 }
@@ -872,7 +964,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                         FilterChip(
                             selected = progIdx == i,
                             onClick = { progIdx = i; step = 0; progDone = false; needRelease = false },
-                            label = { Text(if (ok) "✓ ${p.title}" else p.title) }
+                            label = { Lbl(if (ok) "✓ ${p.title}" else p.title) }
                         )
                     }
                 }
@@ -909,26 +1001,26 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
             }
         },
         footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { play(listOf(voiced)) }) { Text("🔊 שמע אקורד") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(onClick = { play(listOf(voiced)) }) { Lbl("🔊 שמע אקורד") }
                 if (mode == 1) {
-                    OutlinedButton(onClick = { play(prog.chords.map { it.midis }) }) { Text("שמע רצף") }
-                    OutlinedButton(onClick = { step = 0; progDone = false; needRelease = false }) { Text("מההתחלה") }
+                    OutlinedButton(onClick = { play(prog.chords.map { it.midis }) }) { Lbl("שמע רצף") }
+                    OutlinedButton(onClick = { step = 0; progDone = false; needRelease = false }) { Lbl("מההתחלה") }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Switch(checked = showNames, onCheckedChange = { showNames = it })
-                Text("שמות", fontSize = 14.sp)
+                Text("שמות", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
                 if (mode == 2) {
-                    Spacer(Modifier.weight(1f))
                     Switch(checked = hint, onCheckedChange = { hint = it })
-                    Text("רמז", fontSize = 14.sp)
+                    Text("רמז", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Switch(checked = leftHand, onCheckedChange = { leftHand = it })
-                Text("אצבועים ליד שמאל", fontSize = 14.sp)
+                Text("אצבועים ליד שמאל", fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 12.dp))
             }
+            KeyboardSizeRow(progress)
             MetronomeBar(engine)
         },
         keyboard = { mod ->
@@ -944,7 +1036,8 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     val f = fingeringFor(order.size, leftHand)
                     order.zip(f).toMap()
                 },
-                minWhites = minW
+                minWhites = minW,
+                octaves = progress.octaves
             )
         }
     )
@@ -1033,12 +1126,19 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Gold)) {
+            Column(Modifier.padding(12.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("🎹 לימוד אורגנית", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Navy)
+                Text("נוצר על ידי", fontSize = 12.sp, color = Navy)
+                Text(CREDIT, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Navy, textAlign = TextAlign.Center)
+            }
+        }
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("הרמה שלי", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     levelNames.forEachIndexed { i, n ->
-                        FilterChip(selected = progress.level == i, onClick = { progress.changeLevel(i) }, label = { Text(n) })
+                        FilterChip(selected = progress.level == i, onClick = { progress.changeLevel(i) }, label = { Lbl(n) })
                     }
                 }
                 Text(levelDesc[progress.level], fontSize = 13.sp, color = Color.Gray)
@@ -1083,23 +1183,46 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
                 }
             }
         }
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("סוג הצליל", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("אורגן", "רך", "בהיר").forEachIndexed { i, n ->
-                        FilterChip(
-                            selected = progress.timbre == i,
-                            onClick = { progress.setTimbreIdx(i); engine.setTimbre(i); previewKey++ },
-                            label = { Text(n) }
-                        )
-                    }
+        Card(
+            Modifier.fillMaxWidth().clickable { go(1, -1, -1) },
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("📘", fontSize = 28.sp)
+                Column(Modifier.weight(1f)) {
+                    Text("מדריך שימוש", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Navy)
+                    Text("איך קוראים את המקלדת, מה כל לשונית עושה וטיפים", fontSize = 14.sp, color = Color.DarkGray)
                 }
-                Text("גודל כתב", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("קטן" to 0.85f, "רגיל" to 1f, "גדול" to 1.2f, "ענק" to 1.4f).forEach { (n, v) ->
-                        FilterChip(selected = progress.textScale == v, onClick = { progress.setScale(v) }, label = { Text(n) })
+            }
+        }
+        var showSettings by rememberSaveable { mutableStateOf(false) }
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { showSettings = !showSettings },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⚙️ הגדרות", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.weight(1f))
+                    Text(if (showSettings) "▴" else "▾", fontSize = 18.sp, color = Navy)
+                }
+                if (showSettings) {
+                    Text("סוג הצליל", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Navy)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("אורגן", "רך", "בהיר").forEachIndexed { i, n ->
+                            FilterChip(
+                                selected = progress.timbre == i,
+                                onClick = { progress.setTimbreIdx(i); engine.setTimbre(i); previewKey++ },
+                                label = { Lbl(n) }
+                            )
+                        }
                     }
+                    Text("גודל כתב", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Navy)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("קטן" to 0.85f, "רגיל" to 1f, "גדול" to 1.2f, "ענק" to 1.4f).forEach { (n, v) ->
+                            FilterChip(selected = progress.textScale == v, onClick = { progress.setScale(v) }, label = { Lbl(n) })
+                        }
+                    }
+                    KeyboardSizeRow(progress)
                 }
             }
         }
@@ -1109,11 +1232,16 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
 
 @Composable
 fun AboutCard() {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3CD))) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("לימוד אורגנית · גרסה 1.6", fontWeight = FontWeight.Bold, color = Navy)
-            Text("פועלת אופליין, בלי אינטרנט ובלי הרשאות.", fontSize = 14.sp, textAlign = TextAlign.Center)
-            Text("נוצר על ידי: יהודי לא פשוט@ מתמחים טופ", fontSize = 15.sp, textAlign = TextAlign.Center)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Navy)) {
+        Column(
+            Modifier.padding(18.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("🎹 לימוד אורגנית · גרסה 1.7", fontSize = 15.sp, color = Color.White)
+            Text("נוצר על ידי", fontSize = 13.sp, color = Color.White)
+            Text(CREDIT, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Gold, textAlign = TextAlign.Center)
+            Text("פועלת אופליין, בלי אינטרנט ובלי הרשאות.", fontSize = 13.sp, color = Color.White, textAlign = TextAlign.Center)
         }
     }
 }

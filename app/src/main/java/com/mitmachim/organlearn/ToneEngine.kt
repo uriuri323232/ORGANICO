@@ -2,6 +2,7 @@ package com.mitmachim.organlearn
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
@@ -25,7 +26,12 @@ class ToneEngine {
         var phase = 0.0
     }
 
-    private val sampleRate = 44100
+    /** תדר המכשיר הטבעי: מאפשר נתיב שמע מהיר (חביון נמוך) בלי המרה. */
+    private val sampleRate: Int = try {
+        AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC).takeIf { it in 8000..192000 } ?: 44100
+    } catch (e: Exception) {
+        44100
+    }
     private val tableSize = 2048
     @Volatile private var table = FloatArray(tableSize + 1)
     private val voices = ConcurrentHashMap<Int, Voice>()
@@ -63,7 +69,7 @@ class ToneEngine {
     }
 
     private fun loop() {
-        val chunk = 256
+        val chunk = 128
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
@@ -89,16 +95,20 @@ class ToneEngine {
         } catch (e: Exception) {
             return
         }
+        var frames = chunk * 4
+        try { t.setBufferSizeInFrames(frames) } catch (_: Exception) { }
+        var lastUnderrun = 0
+        var loops = 0
         try { t.play() } catch (_: Exception) { }
         val mix = FloatArray(chunk)
         val out = ShortArray(chunk)
-        val up = 1f / (sampleRate * 0.006f)
+        val up = 1f / (sampleRate * 0.003f)
         val down = 1f / (sampleRate * 0.08f)
         var idle = 0
         while (running) {
             if (voices.isEmpty()) {
                 idle++
-                if (idle > 30) {
+                if (idle > 1500) {
                     try { t.pause(); t.flush() } catch (_: Exception) { }
                     lock.withLock { while (voices.isEmpty() && running) cond.await() }
                     if (!running) break
@@ -134,6 +144,19 @@ class ToneEngine {
             }
             for (i in 0 until chunk) out[i] = (tanh(mix[i]) * 32000f).toInt().toShort()
             try { t.write(out, 0, chunk) } catch (_: Exception) { }
+            loops++
+            if (loops % 64 == 0) {
+                try {
+                    val u = t.underrunCount
+                    if (u > lastUnderrun) {
+                        lastUnderrun = u
+                        if (frames < chunk * 16) {
+                            frames += chunk * 2
+                            t.setBufferSizeInFrames(frames)
+                        }
+                    }
+                } catch (_: Exception) { }
+            }
         }
         try { t.stop(); t.release() } catch (_: Exception) { }
     }
