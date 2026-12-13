@@ -85,6 +85,14 @@ class Progress(ctx: Context) {
     var done by mutableStateOf(sp.getStringSet("done", emptySet())!!.toSet())
         private set
 
+    var level by mutableStateOf(sp.getInt("level", 0))
+        private set
+
+    fun setLevel(v: Int) {
+        level = v
+        sp.edit().putInt("level", v).apply()
+    }
+
     var timbre by mutableStateOf(sp.getInt("timbre", 0))
         private set
 
@@ -214,18 +222,35 @@ fun OrganApp(engine: ToneEngine) {
 fun LearnScreen(progress: Progress) {
     LaunchedEffect(Unit) { progress.mark("read") }
     var sec by rememberSaveable { mutableStateOf(0) }
-    val lists = listOf(structureTopics, playingTopics, chordTopics)
-    val names = listOf("מבנה הכלי", "טכניקת נגינה", "תיאוריית אקורדים")
+    val lv = progress.level
+    val lists = buildList {
+        add(structureTopics); add(playingTopics); add(chordTopics)
+        if (lv >= 1) add(theoryTopics)
+        if (lv >= 2) add(advancedTopics)
+        if (lv >= 3) add(expertTopics)
+    }
+    val names = buildList {
+        add("מבנה הכלי"); add("טכניקת נגינה"); add("תיאוריית אקורדים")
+        if (lv >= 1) add("תיאוריה")
+        if (lv >= 2) add("מתקדם")
+        if (lv >= 3) add("מומחה")
+    }
+    val secNow = sec.coerceAtMost(names.size - 1)
+    LaunchedEffect(secNow) {
+        if (secNow == 3) progress.mark("theory")
+        if (secNow == 4) progress.mark("adv")
+        if (secNow == 5) progress.mark("exp")
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             names.forEachIndexed { i, n ->
-                FilterChip(selected = sec == i, onClick = { sec = i }, label = { Text(n) })
+                FilterChip(selected = secNow == i, onClick = { sec = i }, label = { Text(n) })
             }
         }
-        InfoList(lists[sec], showDiagram = sec == 0)
+        InfoList(lists[secNow], showDiagram = secNow == 0)
     }
 }
 
@@ -375,7 +400,8 @@ fun Keyboard(
     onDown: (Int) -> Unit,
     onUp: (Int) -> Unit,
     fingers: Map<Int, Int> = emptyMap(),
-    wrong: Int? = null
+    wrong: Int? = null,
+    minWhites: Int = 9
 ) {
     val pressed = remember { mutableStateMapOf<Int, Boolean>() }
     val downNow by rememberUpdatedState(onDown)
@@ -388,7 +414,7 @@ fun Keyboard(
                 .background(Color(0xFF222222))
                 .padding(2.dp)
         ) {
-            val count = (maxWidth / 40.dp).toInt().coerceIn(8, 15)
+            val count = (maxWidth / 40.dp).toInt().coerceIn(minWhites, 15)
             val whites = ArrayList<Int>()
             var m = startMidi
             repeat(count) {
@@ -552,6 +578,12 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
     var done by rememberSaveable { mutableStateOf(false) }
     var showNames by rememberSaveable { mutableStateOf(true) }
     val ex = exercises[exIdx]
+    val level = progress.level
+    val visible = exercises.withIndex().filter { it.value.level == level }
+    val cats = visible.map { it.value.cat }.distinct()
+    val catNow = if (ex.level == level) ex.cat else (cats.firstOrNull() ?: "")
+    val startMidi = whiteAtOrBelow(baseMidi + (ex.seq.minOrNull() ?: 0))
+    val pMin = ((((ex.seq.maxOrNull() ?: 0) + baseMidi - startMidi) * 7) / 12 + 2).coerceIn(9, 15)
     val target: Int? = if (done) null else ex.seq.getOrNull(step)?.let { baseMidi + it }
     val finger: Int? = if (done) null else exerciseFingers[exIdx]?.getOrNull(step)
 
@@ -561,17 +593,41 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
             onJumpHandled()
         }
     }
+    LaunchedEffect(level) {
+        if (exercises[exIdx].level != level) {
+            exIdx = visible.firstOrNull()?.index ?: 0
+            step = 0; done = false
+        }
+    }
     LaunchedEffect(wrong) {
         if (wrong != null) { delay(400); wrong = null }
     }
 
     TrainerLayout(
         header = {
+            Text(levelNames[level], fontSize = 13.sp, color = Color.Gray)
+            if (cats.size > 1) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    cats.forEach { cname ->
+                        FilterChip(
+                            selected = cname == catNow,
+                            onClick = {
+                                exIdx = visible.first { it.value.cat == cname }.index
+                                step = 0; done = false
+                            },
+                            label = { Text(cname) }
+                        )
+                    }
+                }
+            }
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                exercises.forEachIndexed { i, e ->
+                visible.filter { it.value.cat == catNow }.forEach { (i, e) ->
                     val ok = "ex$i" in progress.done
                     FilterChip(
                         selected = i == exIdx,
@@ -633,7 +689,7 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
         },
         keyboard = { mod ->
             Keyboard(
-                mod, baseMidi, if (target != null) setOf(target) else emptySet(), showNames, engine,
+                mod, startMidi, if (target != null) setOf(target) else emptySet(), showNames, engine,
                 onDown = { midi ->
                     progress.touchToday()
                     if (!done && ex.seq.isNotEmpty()) {
@@ -647,7 +703,8 @@ fun PracticeScreen(engine: ToneEngine, progress: Progress, jumpEx: Int, onJumpHa
                 },
                 onUp = { },
                 fingers = if (target != null && finger != null) mapOf(target to finger) else emptyMap(),
-                wrong = wrong
+                wrong = wrong,
+                minWhites = pMin
             )
         }
     )
@@ -666,25 +723,37 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
     var score by rememberSaveable { mutableStateOf(0) }
     var hint by rememberSaveable { mutableStateOf(false) }
     var leftHand by rememberSaveable { mutableStateOf(false) }
+    var inv by rememberSaveable { mutableStateOf(0) }
     var showNames by rememberSaveable { mutableStateOf(true) }
     var needRelease by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(setOf<Int>()) }
 
+    val level = progress.level
+    val pool = remember(level) { challengePoolFor(level) }
+    val qualList = when (level) { 0 -> qualities.take(8); 1, 2 -> qualities.take(18); else -> qualities }
     val prog = progressions[progIdx]
     val chord: Chord = when (mode) {
         0 -> Chord(root, qualities[qIdx])
         1 -> prog.chords[step.coerceAtMost(prog.chords.size - 1)]
-        else -> challengePool[chIdx % challengePool.size]
+        else -> pool[chIdx % pool.size]
     }
-    val targets: Set<Int> = if (mode == 1 && progDone) emptySet() else chord.midis.toSet()
+    val voiced: List<Int> = chord.midisInv(if (mode == 0) inv else 0)
+    val targets: Set<Int> = if (mode == 1 && progDone) emptySet() else voiced.toSet()
     val matched = mode == 0 && held.containsAll(targets)
     val shownTargets: Set<Int> = if (mode == 2 && !hint) emptySet() else targets
-    val rm = rootMidi(chord.root)
-    val start = if (rm % 12 in listOf(0, 2, 4, 5, 7, 9, 11)) rm else rm - 1
+    val lowest = voiced.minOrNull() ?: rootMidi(chord.root)
+    val topN = voiced.maxOrNull() ?: lowest
+    val start = whiteAtOrBelow(lowest)
+    val minW = (((topN - start) * 7) / 12 + 2).coerceIn(9, 15)
 
     LaunchedEffect(jump) {
         if (jump >= 0) {
-            if (jump >= 100) {
+            if (jump >= 300) {
+                mode = 2; needRelease = false
+            } else if (jump >= 200) {
+                val x = jump - 200
+                mode = 0; root = x % 12; qIdx = (x / 12) % 32; inv = x / 384
+            } else if (jump >= 100) {
                 mode = 1; progIdx = jump - 100; step = 0; progDone = false; needRelease = false
             } else {
                 mode = 0
@@ -694,14 +763,27 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
             onJumpHandled()
         }
     }
-    LaunchedEffect(matched, chord.name) {
-        if (matched) progress.mark("ch_" + chord.name)
+    LaunchedEffect(matched, chord.name, inv) {
+        if (matched) {
+            progress.mark("ch_" + chord.name)
+            if (inv > 0) progress.mark("inv")
+        }
+    }
+    LaunchedEffect(level) {
+        if (progressions[progIdx].level != level) {
+            progIdx = progressions.indexOfFirst { it.level == level }.coerceAtLeast(0)
+            step = 0; progDone = false
+        }
+        if (qIdx >= qualList.size) qIdx = 0
+        chIdx = 0
     }
 
     fun evaluate() {
         if (mode == 2 && !needRelease && held.containsAll(targets)) {
             score++
-            chIdx = (0 until challengePool.size).filter { it != chIdx % challengePool.size }.random()
+            if (score >= 10) progress.mark("chal10")
+            if (score >= 15) progress.mark("chal15")
+            chIdx = (0 until pool.size).filter { it != chIdx % pool.size }.random()
             needRelease = true
         }
         if (mode == 1 && !needRelease && !progDone && held.containsAll(targets)) {
@@ -713,12 +795,12 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
         }
     }
 
-    fun play(list: List<Chord>) {
+    fun play(list: List<List<Int>>) {
         scope.launch {
             for (c in list) {
-                c.midis.forEach { engine.noteOn(it) }
+                c.forEach { engine.noteOn(it) }
                 delay(900)
-                c.midis.forEach { engine.noteOff(it) }
+                c.forEach { engine.noteOff(it) }
                 delay(80)
             }
         }
@@ -754,7 +836,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                         FilterChip(
                             selected = root == r,
                             onClick = { root = r },
-                            label = { Text(noteNamesEn[r]) }
+                            label = { Text(rootEn[r]) }
                         )
                     }
                 }
@@ -763,8 +845,20 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    qualities.forEachIndexed { i, q ->
-                        FilterChip(selected = qIdx == i, onClick = { qIdx = i }, label = { Text(q.he) })
+                    qualList.forEachIndexed { i, q ->
+                        FilterChip(selected = qIdx == i, onClick = { qIdx = i; inv = 0 }, label = { Text(q.he) })
+                    }
+                }
+                if (level >= 1) {
+                    Text("היפוך", fontSize = 13.sp, color = Color.Gray)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val invNames = listOf("בסיס", "היפוך 1", "היפוך 2", "היפוך 3")
+                        for (i in 0 until qualities[qIdx].iv.size.coerceAtMost(4)) {
+                            FilterChip(selected = inv == i, onClick = { inv = i }, label = { Text(invNames[i]) })
+                        }
                     }
                 }
             } else if (mode == 1) {
@@ -773,6 +867,7 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     progressions.forEachIndexed { i, p ->
+                        if (p.level != level) return@forEachIndexed
                         val ok = "prog$i" in progress.done
                         FilterChip(
                             selected = progIdx == i,
@@ -815,9 +910,9 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
         },
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { play(listOf(chord)) }) { Text("🔊 שמע אקורד") }
+                Button(onClick = { play(listOf(voiced)) }) { Text("🔊 שמע אקורד") }
                 if (mode == 1) {
-                    OutlinedButton(onClick = { play(prog.chords) }) { Text("שמע רצף") }
+                    OutlinedButton(onClick = { play(prog.chords.map { it.midis }) }) { Text("שמע רצף") }
                     OutlinedButton(onClick = { step = 0; progDone = false; needRelease = false }) { Text("מההתחלה") }
                 }
             }
@@ -846,30 +941,79 @@ fun ChordsScreen(engine: ToneEngine, progress: Progress, jump: Int, onJumpHandle
                 },
                 fingers = if (shownTargets.isEmpty()) emptyMap() else {
                     val order = shownTargets.sorted()
-                    val f = if (leftHand) {
-                        if (order.size >= 4) listOf(5, 3, 2, 1) else listOf(5, 3, 1)
-                    } else {
-                        if (order.size >= 4) listOf(1, 2, 3, 5) else listOf(1, 3, 5)
-                    }
+                    val f = fingeringFor(order.size, leftHand)
                     order.zip(f).toMap()
-                }
+                },
+                minWhites = minW
             )
         }
     )
 }
 
-private class Step(val title: String, val desc: String, val tab: Int, val ex: Int, val ch: Int, val keys: List<String>)
+private class Step(val title: String, val desc: String, val tab: Int, val targets: List<Pair<String, Int>>)
+
+private fun exI(title: String): Int = exercises.indexOfFirst { it.title == title }
+private fun pI(title: String): Int = progressions.indexOfFirst { it.title == title }
+private fun exT(title: String): Pair<String, Int> = ("ex" + exI(title)) to exI(title)
+private fun pT(title: String): Pair<String, Int> = ("prog" + pI(title)) to (100 + pI(title))
+
+private fun stepsFor(level: Int): List<Step> = when (level) {
+    0 -> listOf(
+        Step("הכר את הכלי", "קרא על הקלידים והכפתורים (2 דקות)", 1, listOf("read" to -1)),
+        Step("מצא את דו", "הצליל הראשון והחשוב ביותר", 3, listOf("ex1" to 1)),
+        Step("סולם דו", "שמונה צלילים עולים, עם אצבועים", 3, listOf("ex2" to 2)),
+        Step("האקורד הראשון: C", "דו–מי–סול ביחד, באצבעות 1-3-5", 2, listOf("ch_C" to 0)),
+        Step("אקורדים F ו-G", "שני האקורדים הבאים", 2, listOf("ch_F" to 1, "ch_G" to 2)),
+        Step("רצף ראשון: C F G C", "מחברים אקורדים לליווי אמיתי", 2, listOf("prog0" to 100))
+    )
+    1 -> listOf(
+        Step("קרא: סולמות, סימנים ומרווחים", "לשונית למד ← תיאוריה", 1, listOf("theory" to -1)),
+        Step("סולמות מז'ור: סול ורה", "סימנים ראשונים: פה♯ ודו♯", 3,
+            listOf(exT("סולם מז'ור סול"), exT("סולם מז'ור רה"))),
+        Step("סולמות לה מינור", "טבעי והרמוני", 3,
+            listOf(exT("מינור טבעי לה"), exT("מינור הרמוני לה"))),
+        Step("היפוכי אקורדים", "אותו אקורד, בסדר צלילים אחר", 2, listOf("inv" to chordCode(0, qMaj, 1))),
+        Step("אקורדי 7: G7 ו-Cmaj7", "ארבעה צלילים באקורד", 2,
+            listOf("ch_G7" to chordCode(7, q7), "ch_Cmaj7" to chordCode(0, qMaj7))),
+        Step("רצפים: ii–V–I ובלוז", "ההרמוניה שמאחורי הרבה נגינה", 2,
+            listOf(pT("ii–V–I בדו"), pT("בלוז 12 תיבות בדו")))
+    )
+    2 -> listOf(
+        Step("קרא: מתקדם", "מודוסים, הובלת קולות, אקורדים מורחבים", 1, listOf("adv" to -1)),
+        Step("סולמות עם הרבה סימנים", "סי♭, מי♭ ופה♯ מז'ור", 3,
+            listOf(exT("סולם מז'ור סי♭"), exT("סולם מז'ור מי♭"), exT("סולם מז'ור פה♯"))),
+        Step("פנטטוני ובלוז", "סולמות לאלתור", 3,
+            listOf(exT("פנטטוני מז'ור דו"), exT("בלוז לה"))),
+        Step("מודוסים", "דוריאן ומיקסולידי", 3,
+            listOf(exT("דוריאן רה"), exT("מיקסולידי סול"))),
+        Step("אקורדים מורחבים", "C9 ו-Fmaj9", 2,
+            listOf("ch_C9" to chordCode(0, q9), "ch_Fmaj9" to chordCode(5, qMaj9))),
+        Step("רצפי ג'אז", "ii–V–I בשלושה סולמות והחלפת טריטון", 2,
+            listOf(pT("ii–V–I בשלושה סולמות"), pT("החלפת טריטון"))),
+        Step("אתגר מקצועי: 10 נקודות", "אקורדים אקראיים מכל הסוגים", 2, listOf("chal10" to 300))
+    )
+    else -> listOf(
+        Step("קרא: מומחה", "מינור מלודי, אלטרד, דומיננטות משניות, ווייסינג", 1, listOf("exp" to -1)),
+        Step("מינור מלודי וסימטריים", "מינור מלודי, שלם-טון, מוקטן", 3,
+            listOf(exT("מינור מלודי לה"), exT("שלם-טון דו"), exT("מוקטן חצי-טון דו"))),
+        Step("שתי אוקטבות", "דו וסול מז'ור על שתי אוקטבות", 3,
+            listOf(exT("מז'ור שתי אוקטבות דו"), exT("מז'ור שתי אוקטבות סול"))),
+        Step("אלטרד ולידי דומיננטי", "סולמות למתח ולצבע", 3,
+            listOf(exT("אלטרד דו"), exT("לידי דומיננטי דו"))),
+        Step("אקורדי מתח", "G7♭9 ו-C7♯9", 2,
+            listOf("ch_G7b9" to chordCode(7, q7b9), "ch_C7#9" to chordCode(0, q7s9))),
+        Step("אקורדים עשירים: 13 ו-m11", "ששה צלילים באקורד", 2,
+            listOf("ch_G13" to chordCode(7, q13), "ch_Dm11" to chordCode(2, qMin11))),
+        Step("ג'אז: בלוז ו-Rhythm changes", "מבנים קלאסיים", 2,
+            listOf(pT("בלוז ג'אזי 12 תיבות"), pT("Rhythm changes: חלק A"))),
+        Step("ii–V–I במעגל", "שישה סולמות ברצף", 2, listOf(pT("ii–V–I במעגל (6 סולמות)"))),
+        Step("אתגר מומחה: 15 נקודות", "כל סוגי האקורדים בכל הסולמות", 2, listOf("chal15" to 300))
+    )
+}
 
 @Composable
 fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Unit) {
-    val steps = listOf(
-        Step("הכר את הכלי", "קרא על הקלידים והכפתורים (2 דקות)", 1, -1, -1, listOf("read")),
-        Step("מצא את דו", "הצליל הראשון והחשוב ביותר", 3, 1, -1, listOf("ex1")),
-        Step("סולם דו", "שמונה צלילים עולים, עם אצבועים", 3, 2, -1, listOf("ex2")),
-        Step("האקורד הראשון: C", "דו–מי–סול ביחד, באצבעות 1-3-5", 2, -1, 0, listOf("ch_C")),
-        Step("אקורדים F ו-G", "שני האקורדים הבאים", 2, -1, 1, listOf("ch_F", "ch_G")),
-        Step("רצף ראשון: C F G C", "מחברים אקורדים לליווי אמיתי", 2, -1, 100, listOf("prog0"))
-    )
+    val steps = stepsFor(progress.level)
     var previewKey by remember { mutableStateOf(0) }
     LaunchedEffect(previewKey) {
         if (previewKey > 0) {
@@ -879,20 +1023,31 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
             ns.forEach { engine.noteOff(it) }
         }
     }
-    val doneCount = steps.count { st -> st.keys.all { it in progress.done } }
-    val next = steps.firstOrNull { st -> !st.keys.all { it in progress.done } }
+    val doneCount = steps.count { st -> st.targets.all { it.first in progress.done } }
+    val next = steps.firstOrNull { st -> !st.targets.all { it.first in progress.done } }
     fun open(st: Step) {
-        val ch = if (st.ch >= 0 && st.keys.size > 1 && "ch_F" in st.keys && "ch_F" in progress.done) 2 else st.ch
-        go(st.tab, st.ex, ch)
+        val t = st.targets.firstOrNull { it.first !in progress.done } ?: st.targets.first()
+        go(st.tab, if (st.tab == 3) t.second else -1, if (st.tab == 2) t.second else -1)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("הרמה שלי", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    levelNames.forEachIndexed { i, n ->
+                        FilterChip(selected = progress.level == i, onClick = { progress.setLevel(i) }, label = { Text(n) })
+                    }
+                }
+                Text(levelDesc[progress.level], fontSize = 13.sp, color = Color.Gray)
+            }
+        }
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Navy)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("מסלול הלימוד שלך", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text("שש משימות קצרות, 10 דקות ביום. הושלמו $doneCount מתוך ${steps.size}", fontSize = 15.sp, color = Color.White)
+                Text("${steps.size} משימות, 10 דקות ביום. הושלמו $doneCount מתוך ${steps.size}", fontSize = 15.sp, color = Color.White)
                 Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0x33FFFFFF))) {
                     if (doneCount > 0) Box(Modifier.fillMaxWidth(doneCount.toFloat() / steps.size).fillMaxHeight().background(Gold))
                 }
@@ -911,7 +1066,7 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
             }
         }
         steps.forEachIndexed { i, st ->
-            val ok = st.keys.all { it in progress.done }
+            val ok = st.targets.all { it.first in progress.done }
             Card(
                 Modifier.fillMaxWidth().clickable { open(st) },
                 colors = CardDefaults.cardColors(containerColor = if (ok) Color(0xFFE8F5E9) else Color.White)
@@ -956,7 +1111,7 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
 fun AboutCard() {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3CD))) {
         Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("לימוד אורגנית · גרסה 1.4", fontWeight = FontWeight.Bold, color = Navy)
+            Text("לימוד אורגנית · גרסה 1.6", fontWeight = FontWeight.Bold, color = Navy)
             Text("פועלת אופליין, בלי אינטרנט ובלי הרשאות.", fontSize = 14.sp, textAlign = TextAlign.Center)
             Text("נוצר על ידי: יהודי לא פשוט@ מתמחים טופ", fontSize = 15.sp, textAlign = TextAlign.Center)
         }
