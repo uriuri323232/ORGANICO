@@ -88,7 +88,7 @@ class Progress(ctx: Context) {
     var level by mutableStateOf(sp.getInt("level", 0))
         private set
 
-    fun setLevel(v: Int) {
+    fun changeLevel(v: Int) {
         level = v
         sp.edit().putInt("level", v).apply()
     }
@@ -1038,7 +1038,7 @@ fun HomeScreen(progress: Progress, engine: ToneEngine, go: (Int, Int, Int) -> Un
                 Text("הרמה שלי", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Navy)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     levelNames.forEachIndexed { i, n ->
-                        FilterChip(selected = progress.level == i, onClick = { progress.setLevel(i) }, label = { Text(n) })
+                        FilterChip(selected = progress.level == i, onClick = { progress.changeLevel(i) }, label = { Text(n) })
                     }
                 }
                 Text(levelDesc[progress.level], fontSize = 13.sp, color = Color.Gray)
